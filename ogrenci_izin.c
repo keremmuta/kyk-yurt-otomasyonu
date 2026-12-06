@@ -9,13 +9,22 @@
 
 static void satir_al(const char *soru, char *hedef, int boyut) {
     printf("%s", soru);
-    if (fgets(hedef, boyut, stdin) != NULL) {
-        size_t u = strlen(hedef);
-        while (u > 0 && (hedef[u - 1] == '\n' || hedef[u - 1] == '\r')) {
-            hedef[--u] = '\0';
-        }
-    } else {
+    if (fgets(hedef, boyut, stdin) == NULL) {
         hedef[0] = '\0';
+        return;
+    }
+    size_t u = strlen(hedef);
+    if (u > 0 && hedef[u - 1] == '\n') {
+        hedef[--u] = '\0';
+    } else {
+        int c;
+        while ((c = getchar()) != '\n' && c != EOF) { }
+    }
+    if (u > 0 && hedef[u - 1] == '\r') {
+        hedef[--u] = '\0';
+    }
+    for (char *p = hedef; *p != '\0'; p++) {
+        if (*p == '|') *p = ' ';
     }
 }
 
@@ -121,7 +130,7 @@ void oda_ekle(void) {
         }
     }
 
-    char kap_str[10];
+    char kap_str[16];
     satir_al("Kapasite: ", kap_str, sizeof(kap_str));
     yeni.kapasite = atoi(kap_str);
     if (yeni.kapasite <= 0) {
@@ -210,6 +219,69 @@ void ogrenci_ekle(void) {
 
     if (save_students(ogrenciler, ogr_sayi) && save_rooms(odalar, oda_sayi)) {
         printf("Ogrenci kaydedildi. ID: %s\n", yeni.id);
+    } else {
+        printf("Dosya kayit hatasi.\n");
+    }
+}
+
+void ogrenci_transfer(void) {
+    static Ogrenci ogrenciler[MAX_STUDENTS];
+    static Oda odalar[MAX_ROOMS];
+    int ogr_sayi = load_students(ogrenciler, MAX_STUDENTS);
+    int oda_sayi = load_rooms(odalar, MAX_ROOMS);
+
+    char ogr_id[10], hedef_oda[10];
+    satir_al("Transfer edilecek Ogrenci ID (Orn: OGR01): ", ogr_id, sizeof(ogr_id));
+    buyuk_yap(ogr_id);
+
+    int ogr_idx = -1;
+    for (int i = 0; i < ogr_sayi; i++) {
+        if (strcmp(ogrenciler[i].id, ogr_id) == 0) {
+            ogr_idx = i;
+            break;
+        }
+    }
+    if (ogr_idx == -1) {
+        printf("Ogrenci bulunamadi.\n");
+        return;
+    }
+
+    satir_al("Yeni Oda No: ", hedef_oda, sizeof(hedef_oda));
+    buyuk_yap(hedef_oda);
+
+    if (strcmp(ogrenciler[ogr_idx].oda_no, hedef_oda) == 0) {
+        printf("Ogrenci zaten bu odada kaliyor.\n");
+        return;
+    }
+
+    int yeni_oda_idx = -1;
+    int eski_oda_idx = -1;
+    for (int i = 0; i < oda_sayi; i++) {
+        if (strcmp(odalar[i].oda_no, hedef_oda) == 0) yeni_oda_idx = i;
+        if (strcmp(odalar[i].oda_no, ogrenciler[ogr_idx].oda_no) == 0) eski_oda_idx = i;
+    }
+
+    if (yeni_oda_idx == -1) {
+        printf("Hedef oda bulunamadi.\n");
+        return;
+    }
+    if (odalar[yeni_oda_idx].mevcut_kisi >= odalar[yeni_oda_idx].kapasite) {
+        printf("Hedef oda dolu, transfer yapilamadi.\n");
+        return;
+    }
+
+    if (eski_oda_idx != -1 && odalar[eski_oda_idx].mevcut_kisi > 0) {
+        odalar[eski_oda_idx].mevcut_kisi--;
+        oda_durum_guncelle(&odalar[eski_oda_idx]);
+    }
+
+    odalar[yeni_oda_idx].mevcut_kisi++;
+    oda_durum_guncelle(&odalar[yeni_oda_idx]);
+    strcpy(ogrenciler[ogr_idx].oda_no, hedef_oda);
+
+    if (save_students(ogrenciler, ogr_sayi) && save_rooms(odalar, oda_sayi)) {
+        printf("Transfer tamamlandi: %s -> %s odasina alindi.\n",
+               ogrenciler[ogr_idx].ad_soyad, hedef_oda);
     } else {
         printf("Dosya kayit hatasi.\n");
     }
@@ -343,6 +415,8 @@ void geciken_izinleri_guncelle(void) {
     if (bugun < 0) return;
 
     int degisti = 0;
+    int geciken_sayisi = 0;
+
     for (int i = 0; i < izn_sayi; i++) {
         long bitis_gun;
         if (strcmp(izinler[i].durum, IZIN_ONAYLANDI) == 0 &&
@@ -351,9 +425,15 @@ void geciken_izinleri_guncelle(void) {
             strcpy(izinler[i].durum, IZIN_GECIKTI);
             degisti = 1;
         }
+        if (strcmp(izinler[i].durum, IZIN_GECIKTI) == 0) {
+            geciken_sayisi++;
+        }
     }
     if (degisti) {
         save_leaves(izinler, izn_sayi);
+    }
+    if (geciken_sayisi > 0) {
+        printf("\n[UYARI] Izinden donus tarihi gecen %d ogrenci bulunmaktadir!\n", geciken_sayisi);
     }
 }
 
