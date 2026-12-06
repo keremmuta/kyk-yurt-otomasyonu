@@ -34,6 +34,14 @@ static void buyuk_yap(char *s) {
     }
 }
 
+static int bos_mu(const char *s) {
+    if (!s || s[0] == '\0' || strcmp(s, "-") == 0) return 1;
+    for (int i = 0; s[i] != '\0'; i++) {
+        if (!isspace((unsigned char)s[i])) return 0;
+    }
+    return 1;
+}
+
 static void bugun_tarih(char *hedef, int boyut) {
     time_t t = time(NULL);
     struct tm *tm_info = localtime(&t);
@@ -70,7 +78,7 @@ void ariza_ekle(void) {
     }
 
     satir_al("Ariza Aciklamasi: ", yeni.aciklama, sizeof(yeni.aciklama));
-    if (strlen(yeni.aciklama) == 0) {
+    if (bos_mu(yeni.aciklama)) {
         printf("Aciklama bos birakilamaz.\n");
         return;
     }
@@ -131,6 +139,11 @@ void ariza_durum_guncelle(void) {
 
     for (int i = 0; i < sayi; i++) {
         if (strcmp(arizalar[i].id, aranan) == 0) {
+            if (strcmp(arizalar[i].durum, ARIZA_COZULDU) == 0) {
+                printf("Bu ariza zaten COZULDU olarak kapatilmis, tekrar degistirilemez.\n");
+                return;
+            }
+
             char secim[16];
             satir_al("Yeni Durum (1: ISLEMDE, 2: COZULDU): ", secim, sizeof(secim));
             int s = atoi(secim);
@@ -140,7 +153,7 @@ void ariza_durum_guncelle(void) {
             } else if (s == 2) {
                 char not_buf[150];
                 satir_al("Cozum Notu (Zorunlu): ", not_buf, sizeof(not_buf));
-                if (strlen(not_buf) == 0 || strcmp(not_buf, "-") == 0) {
+                if (bos_mu(not_buf)) {
                     printf("Cozum notu girilmeden ariza kapatilamaz!\n");
                     return;
                 }
@@ -171,6 +184,9 @@ void ozet_rapor_goster(void) {
     int arz_sayi = load_faults(arizalar, MAX_FAULTS);
     int izn_sayi = load_leaves(izinler, MAX_LEAVES);
 
+    char bugun[12];
+    bugun_tarih(bugun, sizeof(bugun));
+
     int toplam_kapasite = 0, dolu_yatak = 0;
     for (int i = 0; i < oda_sayi; i++) {
         toplam_kapasite += odalar[i].kapasite;
@@ -183,11 +199,16 @@ void ozet_rapor_goster(void) {
         else if (strcmp(ogrenciler[i].durum, OGR_IZINDE) == 0) izinde++;
     }
 
-    int acik_ariza = 0, islemde_ariza = 0, cozulen_ariza = 0;
+    int acik_ariza = 0, acik_acil = 0, islemde_ariza = 0, cozulen_ariza = 0;
     for (int i = 0; i < arz_sayi; i++) {
-        if (strcmp(arizalar[i].durum, ARIZA_ACIK) == 0) acik_ariza++;
-        else if (strcmp(arizalar[i].durum, ARIZA_ISLEMDE) == 0) islemde_ariza++;
-        else if (strcmp(arizalar[i].durum, ARIZA_COZULDU) == 0) cozulen_ariza++;
+        if (strcmp(arizalar[i].durum, ARIZA_ACIK) == 0) {
+            acik_ariza++;
+            if (strcmp(arizalar[i].oncelik, ONCELIK_ACIL) == 0) acik_acil++;
+        } else if (strcmp(arizalar[i].durum, ARIZA_ISLEMDE) == 0) {
+            islemde_ariza++;
+        } else if (strcmp(arizalar[i].durum, ARIZA_COZULDU) == 0) {
+            cozulen_ariza++;
+        }
     }
 
     int bekleyen_izin = 0, aktif_izin = 0, geciken_izin = 0;
@@ -198,12 +219,12 @@ void ozet_rapor_goster(void) {
     }
 
     printf("\n=========================================\n");
-    printf("          YURT OZET DURUM RAPORU\n");
+    printf("   YURT GUNLUK OZET RAPORU (%s)\n", bugun);
     printf("=========================================\n");
     printf("Toplam Oda      : %d | Kapasite: %d/%d\n", oda_sayi, dolu_yatak, toplam_kapasite);
     printf("Toplam Ogrenci  : %d (Yurtta: %d, Izinde: %d)\n", ogr_sayi, yurtta, izinde);
-    printf("Arizalar        : Toplam %d (Acik: %d, Islemde: %d, Cozuldu: %d)\n",
-           arz_sayi, acik_ariza, islemde_ariza, cozulen_ariza);
+    printf("Arizalar        : Toplam %d (Acik: %d [%d ACIL], Islemde: %d, Cozuldu: %d)\n",
+           arz_sayi, acik_ariza, acik_acil, islemde_ariza, cozulen_ariza);
     printf("Izinler         : Toplam %d (Bekleyen: %d, Aktif: %d, Geciken: %d)\n",
            izn_sayi, bekleyen_izin, aktif_izin, geciken_izin);
     printf("=========================================\n");
