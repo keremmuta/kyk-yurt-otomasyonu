@@ -8,10 +8,11 @@
 #define FILE_LEAVES   "data/leaves.txt"
 
 // --- KAPASITE LIMITLERI ---
-#define MAX_ROOMS    50
-#define MAX_STUDENTS 100
-#define MAX_FAULTS   100
-#define MAX_LEAVES   100
+#define MAX_ROOMS    100
+#define MAX_STUDENTS 500
+#define MAX_FAULTS   500
+#define MAX_LEAVES   500
+#define MAX_KAPASITE 20      // bir odanin alabilecegi en fazla yatak sayisi
 
 // --- DURUM SABITLERI ---
 #define ODA_MUSAIT "MUSAIT"
@@ -19,6 +20,7 @@
 
 #define OGR_YURTTA  "YURTTA"
 #define OGR_IZINDE  "IZINDE"
+#define OGR_AYRILDI "AYRILDI"
 
 #define ONCELIK_ACIL   "ACIL"
 #define ONCELIK_NORMAL "NORMAL"
@@ -27,10 +29,12 @@
 #define ARIZA_ISLEMDE  "ISLEMDE"
 #define ARIZA_COZULDU  "COZULDU"
 
-#define IZIN_BEKLEMEDE "BEKLEMEDE"
-#define IZIN_ONAYLANDI "ONAYLANDI"
-#define IZIN_GECIKTI   "GECIKTI"
-#define IZIN_DONDU     "DONDU"
+#define IZIN_BEKLEMEDE  "BEKLEMEDE"
+#define IZIN_ONAYLANDI  "ONAYLANDI"
+#define IZIN_GECIKTI    "GECIKTI"
+#define IZIN_DONDU      "DONDU"
+#define IZIN_REDDEDILDI "REDDEDILDI"
+#define IZIN_IPTAL      "IPTAL"
 
 // --- STRUCT TANIMLARI ---
 typedef struct {
