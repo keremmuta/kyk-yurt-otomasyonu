@@ -12,6 +12,7 @@
 #define MAX_STUDENTS 100
 #define MAX_FAULTS   100
 #define MAX_LEAVES   100
+
 // --- DURUM SABITLERI ---
 #define ODA_MUSAIT "MUSAIT"
 #define ODA_DOLU   "DOLU"
