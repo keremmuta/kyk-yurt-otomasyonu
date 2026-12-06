@@ -6,7 +6,7 @@
 
 static int secim_al(void) {
     char buf[32];
-    if (!fgets(buf, sizeof(buf), stdin)) return -1;
+    if (!fgets(buf, sizeof(buf), stdin)) return 0;
     return atoi(buf);
 }
 
@@ -18,6 +18,7 @@ static void oda_ogrenci_menusu(void) {
         printf("2. Odalari Listele\n");
         printf("3. Yeni Ogrenci Kaydet\n");
         printf("4. Ogrencileri Listele\n");
+        printf("5. Ogrenci Oda Transferi\n");
         printf("0. Ana Menuye Don\n");
         printf("Seciminiz: ");
         secim = secim_al();
@@ -27,6 +28,7 @@ static void oda_ogrenci_menusu(void) {
             case 2: odalari_listele(); break;
             case 3: ogrenci_ekle(); break;
             case 4: ogrencileri_listele(); break;
+            case 5: ogrenci_transfer(); break;
             case 0: break;
             default: printf("Gecersiz secim!\n");
         }
