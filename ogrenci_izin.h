@@ -5,6 +5,7 @@ void oda_ekle(void);
 void odalari_listele(void);
 void ogrenci_ekle(void);
 void ogrencileri_listele(void);
+void ogrenci_transfer(void);
 void izin_olustur(void);
 void izinleri_listele(void);
 void izin_onayla(void);
