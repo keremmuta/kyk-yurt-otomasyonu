@@ -1,7 +1,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
 #include <direct.h>
+#define MKDIR(dir) _mkdir(dir)
+#else
+#include <sys/stat.h>
+#include <sys/types.h>
+#define MKDIR(dir) mkdir(dir, 0777)
+#endif
 #include "storage.h"
 
 /* =========================================================================
@@ -49,7 +56,7 @@ static const char *or_dash(const char *s) {
    ========================================================================= */
 
 void init_storage(void) {
-    _mkdir("data");
+    MKDIR("data");
 
     const char *files[] = {
         FILE_ROOMS,
