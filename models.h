@@ -8,11 +8,10 @@
 #define FILE_LEAVES   "data/leaves.txt"
 
 // --- KAPASITE LIMITLERI ---
-#define MAX_ROOMS    100
-#define MAX_STUDENTS 400
-#define MAX_FAULTS   200
-#define MAX_LEAVES   300
-
+#define MAX_ROOMS    50
+#define MAX_STUDENTS 100
+#define MAX_FAULTS   100
+#define MAX_LEAVES   100
 // --- DURUM SABITLERI ---
 #define ODA_MUSAIT "MUSAIT"
 #define ODA_DOLU   "DOLU"
