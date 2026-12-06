@@ -53,7 +53,7 @@ static int izin_gun(const char *tarih, long *gun) {
     return tarih_ayristir(tarih, NULL, gun);
 }
 
-/* Arama icin harf katlama: ASCII buyuk harfe cevirir; UTF-8 Turkce harfleri
+/* Arama icin harf katlama: ASCII buyuk harfe cevirir. Turkce harfleri
    (i, I, s, g, c, o, u ve buyukleri) ASCII karsiligina indirger. Boylece
    "ali" ile "ALI" ve "Ali" birbirini bulur, "sener" ile "SENER" eslesir. */
 static void katla(const char *src, char *dst, size_t boyut) {
@@ -113,8 +113,7 @@ static int odalari_hesapla(void) {
    - Oda dolulugu ogrencilerden yeniden hesaplanir.
    Degisen dosyalar kaydedilir. */
 static void senkronla(void) {
-    /* Bozuk satir nedeniyle yarim okunan bir dosya varsa sayimlar/durumlar eksik
-       veriyle hesaplanir; bagimli dosyalari bozmamak icin hic dokunma. */
+    
     if (dosya_bozuk_mu()) return;
 
     long bugun = bugun_gun();
