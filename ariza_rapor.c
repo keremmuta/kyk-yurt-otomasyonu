@@ -92,7 +92,7 @@ void arizalari_listele(void) {
     }
 
     int gosterilen = 0;
-    /* Sira: ACIL, NORMAL, sonra (elle bozulmus) taninmayan oncelikli kayitlar */
+    
     for (int oncelik_tur = 0; oncelik_tur < 3; oncelik_tur++) {
         for (int i = 0; i < sayi; i++) {
             int acil   = strcmp(arizalar[i].oncelik, ONCELIK_ACIL) == 0;
@@ -171,7 +171,7 @@ void ozet_rapor_goster(void) {
     static Ariza arizalar[MAX_FAULTS];
     static Izin izinler[MAX_LEAVES];
 
-    durumlari_senkronla();   /* rapor tarihe gore guncel durumlarla uretilsin */
+    durumlari_senkronla();   
 
     int oda_sayi = load_rooms(odalar, MAX_ROOMS);
     int ogr_sayi = load_students(ogrenciler, MAX_STUDENTS);
