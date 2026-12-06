@@ -2,26 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "storage.h"
+#include "utils.h"
 #include "ogrenci_izin.h"
 #include "ariza_rapor.h"
-
-static int secim_al(void) {
-    char buf[32];
-    if (!fgets(buf, sizeof(buf), stdin)) return 0;      
-
-    if (strchr(buf, '\n') == NULL) {                   
-        int c;
-        while ((c = getchar()) != '\n' && c != EOF) { }
-        return -1;
-    }
-
-    char *son;
-    long deger = strtol(buf, &son, 10);
-    if (son == buf) return -1;                          
-    while (*son == ' ' || *son == '\t' || *son == '\r' || *son == '\n') son++;
-    if (*son != '\0') return -1;                        
-    return (int)deger;
-}
 
 static void oda_ogrenci_menusu(void) {
     int secim;
@@ -29,9 +12,13 @@ static void oda_ogrenci_menusu(void) {
         printf("\n--- ODA VE OGRENCI ISLEMLERI ---\n");
         printf("1. Yeni Oda Ekle\n");
         printf("2. Odalari Listele\n");
-        printf("3. Yeni Ogrenci Kaydet\n");
-        printf("4. Ogrencileri Listele\n");
-        printf("5. Ogrenci Oda Transferi\n");
+        printf("3. Oda Kapasitesini Guncelle\n");
+        printf("4. Oda Sil\n");
+        printf("5. Yeni Ogrenci Kaydet\n");
+        printf("6. Ogrencileri Listele\n");
+        printf("7. Ogrenci Ara\n");
+        printf("8. Ogrenci Oda Transferi\n");
+        printf("9. Ogrenci Yurttan Ayrilis\n");
         printf("0. Ana Menuye Don\n");
         printf("Seciminiz: ");
         secim = secim_al();
@@ -39,9 +26,13 @@ static void oda_ogrenci_menusu(void) {
         switch (secim) {
             case 1: oda_ekle(); break;
             case 2: odalari_listele(); break;
-            case 3: ogrenci_ekle(); break;
-            case 4: ogrencileri_listele(); break;
-            case 5: ogrenci_transfer(); break;
+            case 3: oda_kapasite_guncelle(); break;
+            case 4: oda_sil(); break;
+            case 5: ogrenci_ekle(); break;
+            case 6: ogrencileri_listele(); break;
+            case 7: ogrenci_ara(); break;
+            case 8: ogrenci_transfer(); break;
+            case 9: ogrenci_cikis(); break;
             case 0: break;
             default: printf("Gecersiz secim!\n");
         }
@@ -55,7 +46,9 @@ static void izin_menusu(void) {
         printf("1. Yeni Izin Talebi Olustur\n");
         printf("2. Izinleri Listele\n");
         printf("3. Izin Onayla\n");
-        printf("4. Ogrenci Yurda Donus Kaydi\n");
+        printf("4. Izin Reddet\n");
+        printf("5. Izin Iptal Et\n");
+        printf("6. Ogrenci Yurda Donus Kaydi\n");
         printf("0. Ana Menuye Don\n");
         printf("Seciminiz: ");
         secim = secim_al();
@@ -64,7 +57,9 @@ static void izin_menusu(void) {
             case 1: izin_olustur(); break;
             case 2: izinleri_listele(); break;
             case 3: izin_onayla(); break;
-            case 4: ogrenci_donus_yap(); break;
+            case 4: izin_reddet(); break;
+            case 5: izin_iptal(); break;
+            case 6: ogrenci_donus_yap(); break;
             case 0: break;
             default: printf("Gecersiz secim!\n");
         }
