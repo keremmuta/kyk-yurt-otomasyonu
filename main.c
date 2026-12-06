@@ -1,13 +1,26 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "storage.h"
 #include "ogrenci_izin.h"
 #include "ariza_rapor.h"
 
 static int secim_al(void) {
     char buf[32];
-    if (!fgets(buf, sizeof(buf), stdin)) return 0;
-    return atoi(buf);
+    if (!fgets(buf, sizeof(buf), stdin)) return 0;      
+
+    if (strchr(buf, '\n') == NULL) {                   
+        int c;
+        while ((c = getchar()) != '\n' && c != EOF) { }
+        return -1;
+    }
+
+    char *son;
+    long deger = strtol(buf, &son, 10);
+    if (son == buf) return -1;                          
+    while (*son == ' ' || *son == '\t' || *son == '\r' || *son == '\n') son++;
+    if (*son != '\0') return -1;                        
+    return (int)deger;
 }
 
 static void oda_ogrenci_menusu(void) {
