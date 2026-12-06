@@ -2,222 +2,421 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-#include <time.h>
 #include "models.h"
 #include "storage.h"
+#include "utils.h"
 #include "ogrenci_izin.h"
 
-static void satir_al(const char *soru, char *hedef, int boyut) {
-    printf("%s", soru);
-    if (fgets(hedef, boyut, stdin) == NULL) {
-        hedef[0] = '\0';
-        return;
+/* =========================================================================
+   ORTAK VERI VE YARDIMCILAR
+   Her islem baslarken dosyalar yuklenir ve durumlar senkronlanir.
+   ========================================================================= */
+
+static Oda     g_odalar[MAX_ROOMS];
+static Ogrenci g_ogr[MAX_STUDENTS];
+static Izin    g_izn[MAX_LEAVES];
+static int g_oda_n, g_ogr_n, g_izn_n;
+
+static int oda_bul(const char *no) {
+    for (int i = 0; i < g_oda_n; i++) {
+        if (strcmp(g_odalar[i].oda_no, no) == 0) return i;
     }
-    size_t u = strlen(hedef);
-    if (u > 0 && hedef[u - 1] == '\n') {
-        hedef[--u] = '\0';
-    } else {
-        int c;
-        while ((c = getchar()) != '\n' && c != EOF) { }
-    }
-    if (u > 0 && hedef[u - 1] == '\r') {
-        hedef[--u] = '\0';
-    }
-    for (char *p = hedef; *p != '\0'; p++) {
-        if (*p == '|') *p = ' ';
-    }
+    return -1;
 }
 
-static void buyuk_yap(char *s) {
-    for (int i = 0; s[i] != '\0'; i++) {
-        s[i] = (char)toupper((unsigned char)s[i]);
+static int ogr_bul(const char *id) {
+    for (int i = 0; i < g_ogr_n; i++) {
+        if (strcmp(g_ogr[i].id, id) == 0) return i;
     }
+    return -1;
 }
 
-static int bos_mu(const char *s) {
-    if (!s || s[0] == '\0' || strcmp(s, "-") == 0) return 1;
-    for (int i = 0; s[i] != '\0'; i++) {
-        if (!isspace((unsigned char)s[i])) return 0;
+static int izn_bul(const char *id) {
+    for (int i = 0; i < g_izn_n; i++) {
+        if (strcmp(g_izn[i].id, id) == 0) return i;
+    }
+    return -1;
+}
+
+static int ogr_aktif(int i) {
+    return strcmp(g_ogr[i].durum, OGR_AYRILDI) != 0;
+}
+
+/* BEKLEMEDE / ONAYLANDI / GECIKTI: henuz sonuclanmamis izin */
+static int izin_acik_mi(const Izin *z) {
+    return strcmp(z->durum, IZIN_BEKLEMEDE) == 0 ||
+           strcmp(z->durum, IZIN_ONAYLANDI) == 0 ||
+           strcmp(z->durum, IZIN_GECIKTI)   == 0;
+}
+
+static int izin_gun(const char *tarih, long *gun) {
+    return tarih_ayristir(tarih, NULL, gun);
+}
+
+/* Arama icin harf katlama: ASCII buyuk harfe cevirir; UTF-8 Turkce harfleri
+   (i, I, s, g, c, o, u ve buyukleri) ASCII karsiligina indirger. Boylece
+   "ali" ile "ALI" ve "Ali" birbirini bulur, "sener" ile "SENER" eslesir. */
+static void katla(const char *src, char *dst, size_t boyut) {
+    size_t n = 0;
+    while (*src != '\0' && n + 1 < boyut) {
+        unsigned char c = (unsigned char)src[0];
+        unsigned char d = (unsigned char)src[1];
+        char out = 0;
+        int adim = 1;
+        if (c == 0xC4 && (d == 0xB1 || d == 0xB0)) { out = 'I'; adim = 2; }
+        else if (c == 0xC4 && (d == 0x9F || d == 0x9E)) { out = 'G'; adim = 2; }
+        else if (c == 0xC5 && (d == 0x9F || d == 0x9E)) { out = 'S'; adim = 2; }
+        else if (c == 0xC3 && (d == 0xA7 || d == 0x87)) { out = 'C'; adim = 2; }
+        else if (c == 0xC3 && (d == 0xB6 || d == 0x96)) { out = 'O'; adim = 2; }
+        else if (c == 0xC3 && (d == 0xBC || d == 0x9C)) { out = 'U'; adim = 2; }
+        else out = (char)toupper(c);
+        dst[n++] = out;
+        src += adim;
+    }
+    dst[n] = '\0';
+}
+
+static int icerir_mi(const char *saman, const char *igne) {
+    char s[256], i[256];
+    katla(saman, s, sizeof(s));
+    katla(igne, i, sizeof(i));
+    if (i[0] == '\0') return 0;
+    return strstr(s, i) != NULL;
+}
+
+static void yukle(void) {
+    g_oda_n = load_rooms(g_odalar, MAX_ROOMS);
+    g_ogr_n = load_students(g_ogr, MAX_STUDENTS);
+    g_izn_n = load_leaves(g_izn, MAX_LEAVES);
+}
+
+/* Oda dolulugunu ogrencilerden hesaplar (tek dogru kaynak ogrenci listesi). */
+static int odalari_hesapla(void) {
+    int degisti = 0;
+    for (int i = 0; i < g_oda_n; i++) {
+        int say = 0;
+        for (int j = 0; j < g_ogr_n; j++) {
+            if (ogr_aktif(j) && strcmp(g_ogr[j].oda_no, g_odalar[i].oda_no) == 0) say++;
+        }
+        const char *durum = (say >= g_odalar[i].kapasite) ? ODA_DOLU : ODA_MUSAIT;
+        if (g_odalar[i].mevcut_kisi != say || strcmp(g_odalar[i].durum, durum) != 0) {
+            g_odalar[i].mevcut_kisi = say;
+            strcpy(g_odalar[i].durum, durum);
+            degisti = 1;
+        }
+    }
+    return degisti;
+}
+
+/* - Suresi gecen ONAYLANDI izinler GECIKTI olur.
+   - Ogrenci, izni BASLADIYSA ve donmediyse IZINDE; aksi halde YURTTA.
+   - Oda dolulugu ogrencilerden yeniden hesaplanir.
+   Degisen dosyalar kaydedilir. */
+static void senkronla(void) {
+    /* Bozuk satir nedeniyle yarim okunan bir dosya varsa sayimlar/durumlar eksik
+       veriyle hesaplanir; bagimli dosyalari bozmamak icin hic dokunma. */
+    if (dosya_bozuk_mu()) return;
+
+    long bugun = bugun_gun();
+    int izn_deg = 0, ogr_deg = 0;
+
+    if (bugun >= 0) {
+        for (int i = 0; i < g_izn_n; i++) {
+            long bit;
+            if (strcmp(g_izn[i].durum, IZIN_ONAYLANDI) == 0 &&
+                izin_gun(g_izn[i].bitis, &bit) && bugun > bit) {
+                strcpy(g_izn[i].durum, IZIN_GECIKTI);
+                izn_deg = 1;
+            }
+        }
+
+        for (int j = 0; j < g_ogr_n; j++) {
+            if (!ogr_aktif(j)) continue;
+            int izinde = 0;
+            for (int i = 0; i < g_izn_n; i++) {
+                if (strcmp(g_izn[i].ogrenci_id, g_ogr[j].id) != 0) continue;
+                long bas;
+                if (strcmp(g_izn[i].durum, IZIN_GECIKTI) == 0) {
+                    izinde = 1;
+                } else if (strcmp(g_izn[i].durum, IZIN_ONAYLANDI) == 0 &&
+                           izin_gun(g_izn[i].baslangic, &bas) && bas <= bugun) {
+                    izinde = 1;
+                }
+            }
+            const char *hedef = izinde ? OGR_IZINDE : OGR_YURTTA;
+            if (strcmp(g_ogr[j].durum, hedef) != 0) {
+                strcpy(g_ogr[j].durum, hedef);
+                ogr_deg = 1;
+            }
+        }
+    }
+
+    int oda_deg = odalari_hesapla();
+
+    if (izn_deg) save_leaves(g_izn, g_izn_n);
+    if (ogr_deg) save_students(g_ogr, g_ogr_n);
+    if (oda_deg) save_rooms(g_odalar, g_oda_n);
+}
+
+static void yukle_ve_senkronla(void) {
+    yukle();
+    senkronla();
+}
+
+void durumlari_senkronla(void) {
+    yukle_ve_senkronla();
+}
+
+/* Veri degistiren islemlerden once: oda/ogrenci/izin dosyalarindan biri bozuksa
+   hicbir dosyaya yazilmaz (kismi guncelleme ile tutarsizlik olusmasin). */
+static int yazma_izni(void) {
+    if (dosya_bozuk_mu()) {
+        printf("Veri dosyalarinda bozukluk var; veri degistiren islemler durduruldu. "
+               "Dosyayi elle duzeltin.\n");
+        return 0;
     }
     return 1;
 }
 
-static int tarih_gun_cevir(const char *tarih, long *gun) {
-    int y, m, d;
-    char ekstra;
-    if (sscanf(tarih, "%4d-%2d-%2d%c", &y, &m, &d, &ekstra) != 3) return 0;
-    if (y < 1900 || m < 1 || m > 12 || d < 1 || d > 31) return 0;
-
-    struct tm deger = {0};
-    deger.tm_year = y - 1900;
-    deger.tm_mon = m - 1;
-    deger.tm_mday = d;
-    deger.tm_isdst = -1;
-
-    time_t damga = mktime(&deger);
-    if (damga == (time_t)-1 ||
-        deger.tm_year != y - 1900 ||
-        deger.tm_mon != m - 1 ||
-        deger.tm_mday != d) return 0;
-
-    *gun = (long)(damga / 86400);
-    return 1;
-}
-
-static long bugun_gun(void) {
-    time_t simdi = time(NULL);
-    struct tm *yerel = localtime(&simdi);
-    if (!yerel) return -1;
-    struct tm bugun = *yerel;
-    bugun.tm_hour = 0;
-    bugun.tm_min = 0;
-    bugun.tm_sec = 0;
-    bugun.tm_isdst = -1;
-    return (long)(mktime(&bugun) / 86400);
-}
-
-static void bugun_str(char *hedef, int boyut) {
-    time_t t = time(NULL);
-    struct tm *tm_info = localtime(&t);
-    strftime(hedef, (size_t)boyut, "%Y-%m-%d", tm_info);
-}
-
-static void oda_durum_guncelle(Oda *oda) {
-    if (oda->mevcut_kisi >= oda->kapasite) {
-        strcpy(oda->durum, ODA_DOLU);
-    } else {
-        strcpy(oda->durum, ODA_MUSAIT);
-    }
-}
+/* =========================================================================
+   ODA ISLEMLERI
+   ========================================================================= */
 
 void odalari_listele(void) {
-    static Oda odalar[MAX_ROOMS];
-    int sayi = load_rooms(odalar, MAX_ROOMS);
+    yukle_ve_senkronla();
 
     printf("\n--- ODA LISTESI ---\n");
-    if (sayi == 0) {
+    if (g_oda_n == 0) {
         printf("Kayitli oda yok.\n");
         return;
     }
-    for (int i = 0; i < sayi; i++) {
+    for (int i = 0; i < g_oda_n; i++) {
         printf("Oda: %s | Kapasite: %d | Doluluk: %d | Durum: %s\n",
-               odalar[i].oda_no, odalar[i].kapasite,
-               odalar[i].mevcut_kisi, odalar[i].durum);
+               g_odalar[i].oda_no, g_odalar[i].kapasite,
+               g_odalar[i].mevcut_kisi, g_odalar[i].durum);
     }
 }
 
 void oda_ekle(void) {
-    static Oda odalar[MAX_ROOMS];
-    int sayi = load_rooms(odalar, MAX_ROOMS);
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
 
-    if (sayi >= MAX_ROOMS) {
+    if (g_oda_n >= MAX_ROOMS) {
         printf("Oda kapasite limiti dolu.\n");
         return;
     }
 
     Oda yeni;
-    satir_al("Oda numarasi: ", yeni.oda_no, sizeof(yeni.oda_no));
-    buyuk_yap(yeni.oda_no);
-    if (bos_mu(yeni.oda_no)) {
-        printf("Oda numarasi bos olamaz.\n");
+    memset(&yeni, 0, sizeof(yeni));
+
+    char oda_no[16];
+    if (!satir_al("Oda numarasi: ", oda_no, sizeof(oda_no))) return;
+    buyuk_yap(oda_no);
+    if (!oda_no_gecerli_mi(oda_no)) {
+        printf("Gecersiz oda numarasi (harf, rakam ve '-' ; en fazla 9 karakter).\n");
         return;
     }
-
-    for (int i = 0; i < sayi; i++) {
-        if (strcmp(odalar[i].oda_no, yeni.oda_no) == 0) {
-            printf("Bu oda numarasi zaten kayitli.\n");
-            return;
-        }
+    if (oda_bul(oda_no) != -1) {
+        printf("Bu oda numarasi zaten kayitli.\n");
+        return;
     }
+    strcpy(yeni.oda_no, oda_no);
 
-    char kap_str[16];
-    satir_al("Kapasite: ", kap_str, sizeof(kap_str));
-    yeni.kapasite = atoi(kap_str);
-    if (yeni.kapasite <= 0) {
-        printf("Gecersiz kapasite.\n");
+    char soru[48], kap_str[16];
+    snprintf(soru, sizeof(soru), "Kapasite (1-%d): ", MAX_KAPASITE);
+    if (!satir_al(soru, kap_str, sizeof(kap_str))) return;
+    if (!sayi_oku(kap_str, 1, MAX_KAPASITE, &yeni.kapasite)) {
+        printf("Gecersiz kapasite (1-%d arasi tam sayi girin).\n", MAX_KAPASITE);
         return;
     }
 
     yeni.mevcut_kisi = 0;
     strcpy(yeni.durum, ODA_MUSAIT);
 
-    odalar[sayi] = yeni;
-    sayi++;
+    g_odalar[g_oda_n++] = yeni;
 
-    if (save_rooms(odalar, sayi)) {
+    if (save_rooms(g_odalar, g_oda_n)) {
         printf("Oda basariyla eklendi: %s\n", yeni.oda_no);
     } else {
         printf("Dosyaya yazma hatasi.\n");
     }
 }
 
-void ogrencileri_listele(void) {
-    static Ogrenci ogrenciler[MAX_STUDENTS];
-    int sayi = load_students(ogrenciler, MAX_STUDENTS);
+void oda_kapasite_guncelle(void) {
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
 
-    printf("\n--- OGRENCI LISTESI ---\n");
-    if (sayi == 0) {
-        printf("Kayitli ogrenci yok.\n");
+    char no[16];
+    if (!satir_al("Kapasitesi degisecek Oda No: ", no, sizeof(no))) return;
+    buyuk_yap(no);
+
+    int idx = oda_bul(no);
+    if (idx == -1) {
+        printf("Oda bulunamadi.\n");
         return;
     }
-    for (int i = 0; i < sayi; i++) {
-        printf("ID: %s | Ad Soyad: %s | TC: %s | Tel: %s | Oda: %s | Durum: %s\n",
-               ogrenciler[i].id, ogrenciler[i].ad_soyad,
-               ogrenciler[i].tc_no, ogrenciler[i].telefon,
-               ogrenciler[i].oda_no, ogrenciler[i].durum);
+
+    char soru[64], kap_str[16];
+    int kap;
+    snprintf(soru, sizeof(soru), "Yeni kapasite (1-%d): ", MAX_KAPASITE);
+    if (!satir_al(soru, kap_str, sizeof(kap_str))) return;
+    if (!sayi_oku(kap_str, 1, MAX_KAPASITE, &kap)) {
+        printf("Gecersiz kapasite (1-%d arasi tam sayi girin).\n", MAX_KAPASITE);
+        return;
+    }
+    if (kap < g_odalar[idx].mevcut_kisi) {
+        printf("Odada %d ogrenci var; kapasite bunun altina dusurulemez.\n",
+               g_odalar[idx].mevcut_kisi);
+        return;
+    }
+
+    g_odalar[idx].kapasite = kap;
+    odalari_hesapla();
+
+    if (save_rooms(g_odalar, g_oda_n)) {
+        printf("Oda %s kapasitesi %d olarak guncellendi.\n", g_odalar[idx].oda_no, kap);
+    } else {
+        printf("Dosyaya yazma hatasi.\n");
     }
 }
 
-void ogrenci_ekle(void) {
-    static Ogrenci ogrenciler[MAX_STUDENTS];
-    static Oda odalar[MAX_ROOMS];
-    int ogr_sayi = load_students(ogrenciler, MAX_STUDENTS);
-    int oda_sayi = load_rooms(odalar, MAX_ROOMS);
+void oda_sil(void) {
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
 
-    if (ogr_sayi >= MAX_STUDENTS) {
+    char no[16], onay[8];
+    if (!satir_al("Silinecek Oda No: ", no, sizeof(no))) return;
+    buyuk_yap(no);
+
+    int idx = oda_bul(no);
+    if (idx == -1) {
+        printf("Oda bulunamadi.\n");
+        return;
+    }
+    if (g_odalar[idx].mevcut_kisi > 0) {
+        printf("Odada %d ogrenci var; once transfer veya yurttan ayrilis yapin.\n",
+               g_odalar[idx].mevcut_kisi);
+        return;
+    }
+
+    if (!satir_al("Oda silinsin mi? (E/H): ", onay, sizeof(onay))) return;
+    buyuk_yap(onay);
+    if (strcmp(onay, "E") != 0) {
+        printf("Islem iptal edildi.\n");
+        return;
+    }
+
+    for (int i = idx; i < g_oda_n - 1; i++) g_odalar[i] = g_odalar[i + 1];
+    g_oda_n--;
+
+    if (save_rooms(g_odalar, g_oda_n)) {
+        printf("Oda silindi: %s\n", no);
+    } else {
+        printf("Dosyaya yazma hatasi.\n");
+    }
+}
+
+/* =========================================================================
+   OGRENCI ISLEMLERI
+   ========================================================================= */
+
+static void ogrenci_yazdir(const Ogrenci *o) {
+    printf("ID: %s | Ad Soyad: %s | TC: %s | Tel: %s | Oda: %s | Durum: %s\n",
+           o->id, o->ad_soyad, o->tc_no, o->telefon, o->oda_no, o->durum);
+}
+
+void ogrencileri_listele(void) {
+    yukle_ve_senkronla();
+
+    printf("\n--- OGRENCI LISTESI ---\n");
+    if (g_ogr_n == 0) {
+        printf("Kayitli ogrenci yok.\n");
+        return;
+    }
+    for (int i = 0; i < g_ogr_n; i++) ogrenci_yazdir(&g_ogr[i]);
+}
+
+void ogrenci_ara(void) {
+    yukle_ve_senkronla();
+
+    char aranan[64];
+    if (!satir_al("Aranacak ifade (ID, ad soyad veya TC): ", aranan, sizeof(aranan))) return;
+    if (bos_mu(aranan)) {
+        printf("Arama ifadesi bos olamaz.\n");
+        return;
+    }
+
+    int bulunan = 0;
+    printf("\n--- ARAMA SONUCLARI ---\n");
+    for (int i = 0; i < g_ogr_n; i++) {
+        if (icerir_mi(g_ogr[i].id, aranan) ||
+            icerir_mi(g_ogr[i].ad_soyad, aranan) ||
+            icerir_mi(g_ogr[i].tc_no, aranan)) {
+            ogrenci_yazdir(&g_ogr[i]);
+            bulunan++;
+        }
+    }
+    if (bulunan == 0) printf("Eslesen ogrenci bulunamadi.\n");
+}
+
+void ogrenci_ekle(void) {
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
+
+    if (g_ogr_n >= MAX_STUDENTS) {
         printf("Ogrenci kayit limiti dolu.\n");
         return;
     }
 
     Ogrenci yeni;
-    generate_next_id("OGR", ogr_sayi, yeni.id);
+    memset(&yeni, 0, sizeof(yeni));
+    generate_next_id("OGR", g_ogr[0].id, sizeof(g_ogr[0]), g_ogr_n, yeni.id);
 
-    satir_al("Ad Soyad: ", yeni.ad_soyad, sizeof(yeni.ad_soyad));
+    if (!satir_al("Ad Soyad: ", yeni.ad_soyad, sizeof(yeni.ad_soyad))) return;
     if (bos_mu(yeni.ad_soyad)) {
         printf("Ad soyad bos olamaz.\n");
         return;
     }
 
-    satir_al("TC Kimlik No: ", yeni.tc_no, sizeof(yeni.tc_no));
-    satir_al("Telefon: ", yeni.telefon, sizeof(yeni.telefon));
-    satir_al("Yerlestirilecek Oda No: ", yeni.oda_no, sizeof(yeni.oda_no));
-    buyuk_yap(yeni.oda_no);
-
-    int oda_idx = -1;
-    for (int i = 0; i < oda_sayi; i++) {
-        if (strcmp(odalar[i].oda_no, yeni.oda_no) == 0) {
-            oda_idx = i;
-            break;
+    if (!satir_al("TC Kimlik No (11 hane): ", yeni.tc_no, sizeof(yeni.tc_no))) return;
+    if (!tc_gecerli_mi(yeni.tc_no)) {
+        printf("Gecersiz TC kimlik no (11 haneli, sadece rakam, 0 ile baslamaz).\n");
+        return;
+    }
+    for (int i = 0; i < g_ogr_n; i++) {
+        if (ogr_aktif(i) && strcmp(g_ogr[i].tc_no, yeni.tc_no) == 0) {
+            printf("Bu TC kimlik no ile kayitli ogrenci zaten var (%s).\n", g_ogr[i].id);
+            return;
         }
     }
 
+    char tel[40];
+    if (!satir_al("Telefon (ornek 05551112233): ", tel, sizeof(tel))) return;
+    if (!telefon_duzenle(tel, yeni.telefon, sizeof(yeni.telefon))) {
+        printf("Gecersiz telefon numarasi.\n");
+        return;
+    }
+
+    char oda[16];
+    if (!satir_al("Yerlestirilecek Oda No: ", oda, sizeof(oda))) return;
+    buyuk_yap(oda);
+
+    int oda_idx = oda_bul(oda);
     if (oda_idx == -1) {
         printf("Belirtilen oda bulunamadi.\n");
         return;
     }
-    if (odalar[oda_idx].mevcut_kisi >= odalar[oda_idx].kapasite) {
+    if (g_odalar[oda_idx].mevcut_kisi >= g_odalar[oda_idx].kapasite) {
         printf("Secilen oda dolu.\n");
         return;
     }
-
+    strcpy(yeni.oda_no, oda);
     strcpy(yeni.durum, OGR_YURTTA);
-    ogrenciler[ogr_sayi] = yeni;
-    ogr_sayi++;
 
-    odalar[oda_idx].mevcut_kisi++;
-    oda_durum_guncelle(&odalar[oda_idx]);
+    g_ogr[g_ogr_n++] = yeni;
+    odalari_hesapla();
 
-    if (save_students(ogrenciler, ogr_sayi) && save_rooms(odalar, oda_sayi)) {
+    if (save_students(g_ogr, g_ogr_n) && save_rooms(g_odalar, g_oda_n)) {
         printf("Ogrenci kaydedildi. ID: %s\n", yeni.id);
     } else {
         printf("Dosya kayit hatasi.\n");
@@ -225,118 +424,163 @@ void ogrenci_ekle(void) {
 }
 
 void ogrenci_transfer(void) {
-    static Ogrenci ogrenciler[MAX_STUDENTS];
-    static Oda odalar[MAX_ROOMS];
-    int ogr_sayi = load_students(ogrenciler, MAX_STUDENTS);
-    int oda_sayi = load_rooms(odalar, MAX_ROOMS);
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
 
-    char ogr_id[10], hedef_oda[10];
-    satir_al("Transfer edilecek Ogrenci ID (Orn: OGR01): ", ogr_id, sizeof(ogr_id));
+    char ogr_id[16], hedef_oda[16];
+    if (!satir_al("Transfer edilecek Ogrenci ID (Orn: OGR01): ", ogr_id, sizeof(ogr_id))) return;
     buyuk_yap(ogr_id);
 
-    int ogr_idx = -1;
-    for (int i = 0; i < ogr_sayi; i++) {
-        if (strcmp(ogrenciler[i].id, ogr_id) == 0) {
-            ogr_idx = i;
-            break;
-        }
-    }
+    int ogr_idx = ogr_bul(ogr_id);
     if (ogr_idx == -1) {
         printf("Ogrenci bulunamadi.\n");
         return;
     }
+    if (!ogr_aktif(ogr_idx)) {
+        printf("Bu ogrenci yurttan ayrilmis, transfer yapilamaz.\n");
+        return;
+    }
 
-    satir_al("Yeni Oda No: ", hedef_oda, sizeof(hedef_oda));
+    if (!satir_al("Yeni Oda No: ", hedef_oda, sizeof(hedef_oda))) return;
     buyuk_yap(hedef_oda);
 
-    if (strcmp(ogrenciler[ogr_idx].oda_no, hedef_oda) == 0) {
+    if (strcmp(g_ogr[ogr_idx].oda_no, hedef_oda) == 0) {
         printf("Ogrenci zaten bu odada kaliyor.\n");
         return;
     }
 
-    int yeni_oda_idx = -1;
-    int eski_oda_idx = -1;
-    for (int i = 0; i < oda_sayi; i++) {
-        if (strcmp(odalar[i].oda_no, hedef_oda) == 0) yeni_oda_idx = i;
-        if (strcmp(odalar[i].oda_no, ogrenciler[ogr_idx].oda_no) == 0) eski_oda_idx = i;
-    }
-
-    if (yeni_oda_idx == -1) {
+    int yeni_idx = oda_bul(hedef_oda);
+    if (yeni_idx == -1) {
         printf("Hedef oda bulunamadi.\n");
         return;
     }
-    if (odalar[yeni_oda_idx].mevcut_kisi >= odalar[yeni_oda_idx].kapasite) {
+    if (g_odalar[yeni_idx].mevcut_kisi >= g_odalar[yeni_idx].kapasite) {
         printf("Hedef oda dolu, transfer yapilamadi.\n");
         return;
     }
 
-    if (eski_oda_idx != -1 && odalar[eski_oda_idx].mevcut_kisi > 0) {
-        odalar[eski_oda_idx].mevcut_kisi--;
-        oda_durum_guncelle(&odalar[eski_oda_idx]);
-    }
+    strcpy(g_ogr[ogr_idx].oda_no, hedef_oda);
+    odalari_hesapla();
 
-    odalar[yeni_oda_idx].mevcut_kisi++;
-    oda_durum_guncelle(&odalar[yeni_oda_idx]);
-    strcpy(ogrenciler[ogr_idx].oda_no, hedef_oda);
-
-    if (save_students(ogrenciler, ogr_sayi) && save_rooms(odalar, oda_sayi)) {
+    if (save_students(g_ogr, g_ogr_n) && save_rooms(g_odalar, g_oda_n)) {
         printf("Transfer tamamlandi: %s -> %s odasina alindi.\n",
-               ogrenciler[ogr_idx].ad_soyad, hedef_oda);
+               g_ogr[ogr_idx].ad_soyad, hedef_oda);
     } else {
         printf("Dosya kayit hatasi.\n");
     }
 }
 
-void izin_olustur(void) {
-    static Izin izinler[MAX_LEAVES];
-    static Ogrenci ogrenciler[MAX_STUDENTS];
-    int izn_sayi = load_leaves(izinler, MAX_LEAVES);
-    int ogr_sayi = load_students(ogrenciler, MAX_STUDENTS);
+void ogrenci_cikis(void) {
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
 
-    if (izn_sayi >= MAX_LEAVES) {
+    char ogr_id[16], onay[8];
+    if (!satir_al("Yurttan ayrilacak Ogrenci ID (Orn: OGR01): ", ogr_id, sizeof(ogr_id))) return;
+    buyuk_yap(ogr_id);
+
+    int idx = ogr_bul(ogr_id);
+    if (idx == -1) {
+        printf("Ogrenci bulunamadi.\n");
+        return;
+    }
+    if (!ogr_aktif(idx)) {
+        printf("Bu ogrenci zaten yurttan ayrilmis.\n");
+        return;
+    }
+
+    for (int i = 0; i < g_izn_n; i++) {
+        if (strcmp(g_izn[i].ogrenci_id, ogr_id) == 0 && izin_acik_mi(&g_izn[i])) {
+            printf("Ogrencinin sonuclanmamis izni var (%s, %s). Once izni iptal edin veya donus kaydi yapin.\n",
+                   g_izn[i].id, g_izn[i].durum);
+            return;
+        }
+    }
+
+    if (!satir_al("Ogrenci yurttan ayrilsin mi? (E/H): ", onay, sizeof(onay))) return;
+    buyuk_yap(onay);
+    if (strcmp(onay, "E") != 0) {
+        printf("Islem iptal edildi.\n");
+        return;
+    }
+
+    /* Kayit silinmez (gecmis izinler bu ID'ye bagli); durum AYRILDI olur, oda bosalir. */
+    strcpy(g_ogr[idx].durum, OGR_AYRILDI);
+    strcpy(g_ogr[idx].oda_no, "-");
+    odalari_hesapla();
+
+    if (save_students(g_ogr, g_ogr_n) && save_rooms(g_odalar, g_oda_n)) {
+        printf("%s yurttan ayrildi, oda bosaltildi.\n", g_ogr[idx].ad_soyad);
+    } else {
+        printf("Dosya kayit hatasi.\n");
+    }
+}
+
+/* =========================================================================
+   IZIN ISLEMLERI
+   ========================================================================= */
+
+void izin_olustur(void) {
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
+
+    if (g_izn_n >= MAX_LEAVES) {
         printf("Izin kayit limiti dolu.\n");
         return;
     }
 
     Izin yeni;
-    generate_next_id("IZN", izn_sayi, yeni.id);
+    memset(&yeni, 0, sizeof(yeni));
+    generate_next_id("IZN", g_izn[0].id, sizeof(g_izn[0]), g_izn_n, yeni.id);
 
-    satir_al("Ogrenci ID (Orn: OGR01): ", yeni.ogrenci_id, sizeof(yeni.ogrenci_id));
-    buyuk_yap(yeni.ogrenci_id);
+    char ogr_id[16];
+    if (!satir_al("Ogrenci ID (Orn: OGR01): ", ogr_id, sizeof(ogr_id))) return;
+    buyuk_yap(ogr_id);
 
-    int ogr_idx = -1;
-    for (int i = 0; i < ogr_sayi; i++) {
-        if (strcmp(ogrenciler[i].id, yeni.ogrenci_id) == 0) {
-            ogr_idx = i;
-            break;
-        }
-    }
+    int ogr_idx = ogr_bul(ogr_id);
     if (ogr_idx == -1) {
         printf("Ogrenci bulunamadi.\n");
         return;
     }
+    if (!ogr_aktif(ogr_idx)) {
+        printf("Bu ogrenci yurttan ayrilmis, izin acilamaz.\n");
+        return;
+    }
+    strcpy(yeni.ogrenci_id, ogr_id);
 
-    satir_al("Baslangic Tarihi (YYYY-AA-GG): ", yeni.baslangic, sizeof(yeni.baslangic));
-    satir_al("Bitis Tarihi (YYYY-AA-GG): ", yeni.bitis, sizeof(yeni.bitis));
+    char bas_str[32], bit_str[32];
+    if (!satir_al("Baslangic Tarihi (YYYY-AA-GG): ", bas_str, sizeof(bas_str))) return;
+    if (!satir_al("Bitis Tarihi (YYYY-AA-GG): ", bit_str, sizeof(bit_str))) return;
 
     long bas_gun, bit_gun;
-    if (!tarih_gun_cevir(yeni.baslangic, &bas_gun) ||
-        !tarih_gun_cevir(yeni.bitis, &bit_gun) ||
-        bit_gun < bas_gun) {
-        printf("Gecersiz tarih araligi.\n");
+    if (!tarih_ayristir(bas_str, yeni.baslangic, &bas_gun) ||
+        !tarih_ayristir(bit_str, yeni.bitis, &bit_gun)) {
+        printf("Gecersiz tarih. Bicim YYYY-AA-GG olmali (ornek: 2026-12-31).\n");
+        return;
+    }
+    if (bit_gun < bas_gun) {
+        printf("Bitis tarihi baslangic tarihinden once olamaz.\n");
+        return;
+    }
+    long bugun = bugun_gun();
+    if (bugun >= 0 && bas_gun < bugun) {
+        printf("Gecmis tarihli izin acilamaz.\n");
         return;
     }
 
-    for (int i = 0; i < izn_sayi; i++) {
-        if (strcmp(izinler[i].ogrenci_id, yeni.ogrenci_id) != 0 ||
-            strcmp(izinler[i].durum, IZIN_DONDU) == 0) {
-            continue;
+    for (int i = 0; i < g_izn_n; i++) {
+        if (strcmp(g_izn[i].ogrenci_id, yeni.ogrenci_id) != 0) continue;
+
+        if (strcmp(g_izn[i].durum, IZIN_GECIKTI) == 0) {
+            printf("Ogrencinin gecikmis izni var (%s). Once donus kaydi yapin.\n", g_izn[i].id);
+            return;
         }
+        if (!izin_acik_mi(&g_izn[i])) continue;   /* DONDU / REDDEDILDI / IPTAL */
+
         long eski_bas, eski_bit;
-        if (tarih_gun_cevir(izinler[i].baslangic, &eski_bas) &&
-            tarih_gun_cevir(izinler[i].bitis, &eski_bit) &&
+        if (izin_gun(g_izn[i].baslangic, &eski_bas) &&
+            izin_gun(g_izn[i].bitis, &eski_bit) &&
             bas_gun <= eski_bit && bit_gun >= eski_bas) {
-            printf("Bu tarihlerde ogrencinin zaten aktif bir izni var.\n");
+            printf("Bu tarihlerde ogrencinin zaten aktif bir izni var (%s).\n", g_izn[i].id);
             return;
         }
     }
@@ -344,10 +588,9 @@ void izin_olustur(void) {
     strcpy(yeni.donus_tarihi, "-");
     strcpy(yeni.durum, IZIN_BEKLEMEDE);
 
-    izinler[izn_sayi] = yeni;
-    izn_sayi++;
+    g_izn[g_izn_n++] = yeni;
 
-    if (save_leaves(izinler, izn_sayi)) {
+    if (save_leaves(g_izn, g_izn_n)) {
         printf("Izin talebi olusturuldu. ID: %s\n", yeni.id);
     } else {
         printf("Dosyaya yazma hatasi.\n");
@@ -355,128 +598,172 @@ void izin_olustur(void) {
 }
 
 void izinleri_listele(void) {
-    static Izin izinler[MAX_LEAVES];
-    int sayi = load_leaves(izinler, MAX_LEAVES);
+    yukle_ve_senkronla();
 
     printf("\n--- IZIN LISTESI ---\n");
-    if (sayi == 0) {
+    if (g_izn_n == 0) {
         printf("Izin kaydi yok.\n");
         return;
     }
-    for (int i = 0; i < sayi; i++) {
-        printf("Izin ID: %s | Ogrenci: %s | %s -> %s | Donus: %s | Durum: %s\n",
-               izinler[i].id, izinler[i].ogrenci_id,
-               izinler[i].baslangic, izinler[i].bitis,
-               izinler[i].donus_tarihi, izinler[i].durum);
+    for (int i = 0; i < g_izn_n; i++) {
+        int o = ogr_bul(g_izn[i].ogrenci_id);
+        printf("Izin ID: %s | Ogrenci: %s (%s) | %s -> %s | Donus: %s | Durum: %s\n",
+               g_izn[i].id, g_izn[i].ogrenci_id,
+               (o != -1) ? g_ogr[o].ad_soyad : "?",
+               g_izn[i].baslangic, g_izn[i].bitis,
+               g_izn[i].donus_tarihi, g_izn[i].durum);
     }
+}
+
+/* Izin id'si sorar; bulunursa indeksini, yoksa -1 dondurur. */
+static int izin_sec(const char *soru) {
+    char id[16];
+    if (!satir_al(soru, id, sizeof(id))) return -1;
+    buyuk_yap(id);
+    int idx = izn_bul(id);
+    if (idx == -1) printf("Izin kaydi bulunamadi.\n");
+    return idx;
 }
 
 void izin_onayla(void) {
-    static Izin izinler[MAX_LEAVES];
-    static Ogrenci ogrenciler[MAX_STUDENTS];
-    int izn_sayi = load_leaves(izinler, MAX_LEAVES);
-    int ogr_sayi = load_students(ogrenciler, MAX_STUDENTS);
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
 
-    char aranan[10];
-    satir_al("Onaylanacak Izin ID: ", aranan, sizeof(aranan));
-    buyuk_yap(aranan);
+    int i = izin_sec("Onaylanacak Izin ID: ");
+    if (i == -1) return;
 
-    for (int i = 0; i < izn_sayi; i++) {
-        if (strcmp(izinler[i].id, aranan) == 0) {
-            if (strcmp(izinler[i].durum, IZIN_BEKLEMEDE) != 0) {
-                printf("Sadece BEKLEMEDE olan izinler onaylanabilir.\n");
-                return;
-            }
-            for (int j = 0; j < ogr_sayi; j++) {
-                if (strcmp(ogrenciler[j].id, izinler[i].ogrenci_id) == 0) {
-                    if (strcmp(ogrenciler[j].durum, OGR_YURTTA) != 0) {
-                        printf("Ogrenci su an yurtta gorunmuyor.\n");
-                        return;
-                    }
-                    strcpy(izinler[i].durum, IZIN_ONAYLANDI);
-                    strcpy(ogrenciler[j].durum, OGR_IZINDE);
-                    if (save_leaves(izinler, izn_sayi) && save_students(ogrenciler, ogr_sayi)) {
-                        printf("Izin onaylandi.\n");
-                    }
-                    return;
-                }
-            }
-            printf("Ilgili ogrenci bulunamadi.\n");
-            return;
-        }
+    if (strcmp(g_izn[i].durum, IZIN_BEKLEMEDE) != 0) {
+        printf("Sadece BEKLEMEDE olan izinler onaylanabilir.\n");
+        return;
     }
-    printf("Izin kaydi bulunamadi.\n");
+
+    int o = ogr_bul(g_izn[i].ogrenci_id);
+    if (o == -1 || !ogr_aktif(o)) {
+        printf("Ilgili ogrenci yurtta kayitli degil.\n");
+        return;
+    }
+
+    long bugun = bugun_gun(), bit, bas;
+    if (bugun >= 0 && izin_gun(g_izn[i].bitis, &bit) && bit < bugun) {
+        printf("Izin suresi gecmis, onaylanamaz. Reddedebilirsiniz.\n");
+        return;
+    }
+
+    strcpy(g_izn[i].durum, IZIN_ONAYLANDI);
+    if (!save_leaves(g_izn, g_izn_n)) {
+        printf("Dosya kayit hatasi.\n");
+        return;
+    }
+    senkronla();   /* ogrenci durumu: izin basladiysa IZINDE, baslamadiysa YURTTA kalir */
+
+    printf("Izin onaylandi.\n");
+    if (strcmp(g_ogr[o].durum, OGR_IZINDE) == 0) {
+        printf("Ogrenci su an izinde.\n");
+    } else if (izin_gun(g_izn[i].baslangic, &bas)) {
+        printf("Ogrenci %s tarihinde izne cikmis sayilacak.\n", g_izn[i].baslangic);
+    }
 }
 
-void geciken_izinleri_guncelle(void) {
-    static Izin izinler[MAX_LEAVES];
-    static Ogrenci ogrenciler[MAX_STUDENTS];
-    int izn_sayi = load_leaves(izinler, MAX_LEAVES);
-    int ogr_sayi = load_students(ogrenciler, MAX_STUDENTS);
-    long bugun = bugun_gun();
-    if (bugun < 0) return;
+void izin_reddet(void) {
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
 
-    int degisti = 0;
-    int geciken_sayisi = 0;
+    int i = izin_sec("Reddedilecek Izin ID: ");
+    if (i == -1) return;
 
-    for (int i = 0; i < izn_sayi; i++) {
-        long bitis_gun;
-        if (strcmp(izinler[i].durum, IZIN_ONAYLANDI) == 0 &&
-            tarih_gun_cevir(izinler[i].bitis, &bitis_gun) &&
-            bugun > bitis_gun) {
-            strcpy(izinler[i].durum, IZIN_GECIKTI);
-            degisti = 1;
-        }
-        if (strcmp(izinler[i].durum, IZIN_GECIKTI) == 0) {
-            if (geciken_sayisi == 0) {
-                printf("\n[UYARI] Izinden donus tarihi gecen ogrenciler:\n");
-            }
-            const char *ad = "Bilinmiyor";
-            for (int j = 0; j < ogr_sayi; j++) {
-                if (strcmp(ogrenciler[j].id, izinler[i].ogrenci_id) == 0) {
-                    ad = ogrenciler[j].ad_soyad;
-                    break;
-                }
-            }
-            printf("  -> %s (%s) - Izin ID: %s | Planlanan Donus: %s\n",
-                   izinler[i].ogrenci_id, ad, izinler[i].id, izinler[i].bitis);
-            geciken_sayisi++;
-        }
+    if (strcmp(g_izn[i].durum, IZIN_BEKLEMEDE) != 0) {
+        printf("Sadece BEKLEMEDE olan izinler reddedilebilir.\n");
+        return;
     }
-    if (degisti) {
-        save_leaves(izinler, izn_sayi);
+
+    strcpy(g_izn[i].durum, IZIN_REDDEDILDI);
+    if (save_leaves(g_izn, g_izn_n)) {
+        printf("Izin reddedildi.\n");
+    } else {
+        printf("Dosya kayit hatasi.\n");
     }
+}
+
+void izin_iptal(void) {
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
+
+    int i = izin_sec("Iptal edilecek Izin ID: ");
+    if (i == -1) return;
+
+    int beklemede = strcmp(g_izn[i].durum, IZIN_BEKLEMEDE) == 0;
+    int onayli    = strcmp(g_izn[i].durum, IZIN_ONAYLANDI) == 0;
+    if (!beklemede && !onayli) {
+        printf("Sadece BEKLEMEDE veya henuz baslamamis ONAYLANDI izinler iptal edilebilir.\n");
+        return;
+    }
+
+    long bugun = bugun_gun(), bas;
+    if (onayli && bugun >= 0 && izin_gun(g_izn[i].baslangic, &bas) && bas <= bugun) {
+        printf("Izin basladi; iptal yerine ogrenci donus kaydi yapin.\n");
+        return;
+    }
+
+    strcpy(g_izn[i].durum, IZIN_IPTAL);
+    if (!save_leaves(g_izn, g_izn_n)) {
+        printf("Dosya kayit hatasi.\n");
+        return;
+    }
+    senkronla();
+    printf("Izin iptal edildi.\n");
 }
 
 void ogrenci_donus_yap(void) {
-    static Izin izinler[MAX_LEAVES];
-    static Ogrenci ogrenciler[MAX_STUDENTS];
-    int izn_sayi = load_leaves(izinler, MAX_LEAVES);
-    int ogr_sayi = load_students(ogrenciler, MAX_STUDENTS);
+    yukle_ve_senkronla();
+    if (!yazma_izni()) return;
 
-    char aranan[10];
-    satir_al("Donus yapilacak Izin ID: ", aranan, sizeof(aranan));
-    buyuk_yap(aranan);
+    int i = izin_sec("Donus yapilacak Izin ID: ");
+    if (i == -1) return;
 
-    for (int i = 0; i < izn_sayi; i++) {
-        if (strcmp(izinler[i].id, aranan) == 0) {
-            if (strcmp(izinler[i].durum, IZIN_ONAYLANDI) != 0 &&
-                strcmp(izinler[i].durum, IZIN_GECIKTI) != 0) {
-                printf("Bu izin donus islemi icin uygun degil.\n");
-                return;
-            }
-            for (int j = 0; j < ogr_sayi; j++) {
-                if (strcmp(ogrenciler[j].id, izinler[i].ogrenci_id) == 0) {
-                    strcpy(izinler[i].durum, IZIN_DONDU);
-                    bugun_str(izinler[i].donus_tarihi, sizeof(izinler[i].donus_tarihi));
-                    strcpy(ogrenciler[j].durum, OGR_YURTTA);
-                    if (save_leaves(izinler, izn_sayi) && save_students(ogrenciler, ogr_sayi)) {
-                        printf("Ogrenci donusu kaydedildi.\n");
-                    }
-                    return;
-                }
-            }
-        }
+    int onayli = strcmp(g_izn[i].durum, IZIN_ONAYLANDI) == 0;
+    int gecikti = strcmp(g_izn[i].durum, IZIN_GECIKTI) == 0;
+    if (!onayli && !gecikti) {
+        printf("Bu izin donus islemi icin uygun degil (durum: %s).\n", g_izn[i].durum);
+        return;
     }
-    printf("Izin kaydi bulunamadi.\n");
+
+    long bugun = bugun_gun(), bas;
+    if (onayli && bugun >= 0 && izin_gun(g_izn[i].baslangic, &bas) && bugun < bas) {
+        printf("Izin henuz baslamadi; donus kaydi yerine izni iptal edin.\n");
+        return;
+    }
+
+    if (ogr_bul(g_izn[i].ogrenci_id) == -1) {
+        printf("Ilgili ogrenci kaydi bulunamadi.\n");
+        return;
+    }
+
+    strcpy(g_izn[i].durum, IZIN_DONDU);
+    bugun_str(g_izn[i].donus_tarihi, sizeof(g_izn[i].donus_tarihi));
+
+    if (!save_leaves(g_izn, g_izn_n)) {
+        printf("Dosya kayit hatasi.\n");
+        return;
+    }
+    senkronla();
+    printf("Ogrenci donusu kaydedildi.\n");
+}
+
+void geciken_izinleri_guncelle(void) {
+    yukle_ve_senkronla();
+
+    int geciken_sayisi = 0;
+    for (int i = 0; i < g_izn_n; i++) {
+        if (strcmp(g_izn[i].durum, IZIN_GECIKTI) != 0) continue;
+
+        if (geciken_sayisi == 0) {
+            printf("\n[UYARI] Izinden donus tarihi gecen ogrenciler:\n");
+        }
+        int o = ogr_bul(g_izn[i].ogrenci_id);
+        printf("  -> %s (%s) - Izin ID: %s | Planlanan Donus: %s\n",
+               g_izn[i].ogrenci_id,
+               (o != -1) ? g_ogr[o].ad_soyad : "Bilinmiyor",
+               g_izn[i].id, g_izn[i].bitis);
+        geciken_sayisi++;
+    }
 }
