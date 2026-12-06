@@ -1,24 +1,14 @@
 #ifndef OGRENCI_IZIN_H
 #define OGRENCI_IZIN_H
 
-#include "models.h"
-
-void listRooms(const Room rooms[], int roomCount);
-int addRoom(Room rooms[], int *roomCount, int roomId, int capacity);
-int addStudent(Student students[], int *studentCount,
-               Room rooms[], int roomCount,
-               int id, const char *name, const char *surname, int roomId);
-void listStudents(const Student students[], int studentCount);
-int createLeave(Leave leaves[], int *leaveCount,
-                const Student students[], int studentCount,
-                int studentId, const char *startDate,
-                const char *returnDate, const char *destination);
-void listLeaves(const Leave leaves[], int leaveCount);
-int approveLeave(Leave leaves[], int leaveCount,
-                 Student students[], int studentCount, int leaveId);
-void updateLateLeaves(Leave leaves[], int leaveCount,
-                      Student students[], int studentCount);
-int studentReturn(Leave leaves[], int leaveCount,
-                  Student students[], int studentCount, int leaveId);
+void oda_ekle(void);
+void odalari_listele(void);
+void ogrenci_ekle(void);
+void ogrencileri_listele(void);
+void izin_olustur(void);
+void izinleri_listele(void);
+void izin_onayla(void);
+void geciken_izinleri_guncelle(void);
+void ogrenci_donus_yap(void);
 
 #endif
